@@ -1,0 +1,10 @@
+# Match the CUDA version installed on the target machine.
+# Examples:
+#   cupy-cuda12x
+#   cupy-cuda13x
+#   kvikio-cu12
+#   kvikio-cu13
+
+cupy-cuda12x>=12.0
+kvikio-cu12>=24.0
+numpy>=1.24
