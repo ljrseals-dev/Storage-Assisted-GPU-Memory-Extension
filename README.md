@@ -202,7 +202,7 @@ assert result.executed
 print(result.output)
 ```
 
-For a safetensors directory, use `TransformersSafetensorsEngine` with the `llm-transformers` extra and a verified local tokenizer directory. That adapter sets `local_files_only=True`, `trust_remote_code=False`, and CPU device placement. Neither adapter downloads models. The selected inference engine is independent of the SimCUDA tensor backend; simulated tensors do not accelerate transformer inference.
+For a safetensors directory, use `TransformersSafetensorsEngine` with the `llm-transformers` extra and a verified local tokenizer directory. That adapter sets `local_files_only=True`, `trust_remote_code=False`, and CPU device placement. Neither adapter downloads models. The selected inference engine is independent of the SimCUDA tensor backend; simulated tensors do not accelerate transformer inference. Both bundled adapters explicitly run on CPU and return `CPU_FALLBACK` in the inference result. Custom adapters must report `REAL_CUDA` only after independently verifying and using a physical CUDA device.
 
 ### Storage staging
 
