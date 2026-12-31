@@ -40,3 +40,19 @@ No automatic downloads, telemetry, shell execution, model code execution, or dri
 ## Acceptance
 
 Run python -m pip install -e ".[test]" and pytest. Air-gap validation should additionally run tests in a network-disabled container and inspect host-level network telemetry. Actual CUDA parity, GDS transfers, and LLM engine inference require separately provisioned hardware and are not proven by CPU CI.
+
+## GIF image pipeline
+
+The GIF media workflow is implemented in `simcuda.media` using Pillow and NumPy on the CPU. `decode_gif` reads local GIF bytes/files only, composites frames to RGBA, preserves per-frame durations and loop metadata, and enforces configurable frame-count and canvas-pixel limits. `transform_frames` applies a caller-supplied transform with strict output shape/dtype validation; `grayscale` is a deterministic example. `encode_gif` writes a new animation and can also return the encoded bytes. No URL fetching, model download, telemetry, shell execution, or CUDA acceleration is involved in this image path.
+
+Example:
+
+```python
+from simcuda.media import decode_gif, grayscale, encode_gif
+
+animation = decode_gif("input.gif", max_frames=120, max_pixels=8_000_000)
+processed = grayscale(animation)
+encode_gif(processed, "output.gif")
+```
+
+Pillow's GIF encoder quantizes frames to the GIF palette, so round-trip pixel values may be quantized; tests assert frame count, timing, loop metadata, dimensions, and grayscale channel equality rather than exact RGB identity.
