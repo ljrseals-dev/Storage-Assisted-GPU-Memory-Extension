@@ -60,6 +60,7 @@ class SpillStore:
         self._closed = False
         self.is_nvme = self._detect_nvme(self.path)
         self._load_index()
+        self.is_nvme = self._detect_nvme(self._data_path)
 
     @staticmethod
     def _detect_nvme(path):
