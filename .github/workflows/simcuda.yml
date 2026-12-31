@@ -29,7 +29,9 @@ jobs:
           HF_HUB_DISABLE_TELEMETRY: "1"
         run: pytest
       - name: Compile package sources
-        run: python -m compileall -q simcuda
+        run: python -m compileall -q simcuda examples
+      - name: Run no-download local fixture example
+        run: python examples/offline_fixture.py
       - name: Build wheel with isolated build dependencies
         run: python -m pip wheel --no-deps --wheel-dir dist .
       - name: Validate wheel installation
