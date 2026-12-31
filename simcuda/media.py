@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable
 
 import numpy as np
-from PIL import Image, ImageSequence
+from PIL import Image, ImageSequence, UnidentifiedImageError
 
 DEFAULT_MAX_FRAMES = 500
 DEFAULT_MAX_PIXELS = 16_000_000
@@ -55,7 +55,12 @@ def decode_gif(
     if not 1 <= default_duration_ms <= MAX_FRAME_DURATION_MS:
         raise ValueError("default_duration_ms is outside the supported range")
 
-    with _open_source(source) as image:
+    try:
+        opened = _open_source(source)
+    except UnidentifiedImageError as exc:
+        raise ValueError("input is not a readable GIF image") from exc
+
+    with opened as image:
         if image.format != "GIF":
             raise ValueError("input is not a GIF image")
         width, height = image.size
