@@ -147,6 +147,7 @@ class LocalInferenceEngine(Protocol):
     """Adapter contract. Implementations must load only the supplied local artifact."""
 
     name: str
+    backend: ExecutionBackend
 
     def load_model(self, model_path: Path, manifest: LocalModelManifest, root: Path) -> None: ...
     def infer(self, prompt: str) -> str: ...
@@ -155,6 +156,7 @@ class LocalInferenceEngine(Protocol):
 @dataclass(frozen=True)
 class LocalInferenceResult:
     executed: bool
+    backend: ExecutionBackend
     engine: str
     model_path: str
     output: str
@@ -164,6 +166,7 @@ class LlamaCppEngine:
     """Optional llama-cpp-python adapter for local GGUF files; never downloads models."""
 
     name = "llama-cpp-python"
+    backend = ExecutionBackend.CPU_FALLBACK
 
     def __init__(self, *, n_ctx=2048, max_tokens=256):
         if n_ctx < 1 or max_tokens < 1:
@@ -179,7 +182,7 @@ class LlamaCppEngine:
             from llama_cpp import Llama
         except ImportError as exc:
             raise RuntimeError("llama-cpp-python is not installed; no model was loaded") from exc
-        self._model = Llama(model_path=str(model_path), n_ctx=self.n_ctx, verbose=False)
+        self._model = Llama(model_path=str(model_path), n_ctx=self.n_ctx, n_gpu_layers=0, verbose=False)
 
     def infer(self, prompt: str) -> str:
         if self._model is None:
@@ -198,16 +201,19 @@ def execute_local_inference(manifest, engine: LocalInferenceEngine, prompt: str,
     if not isinstance(engine, LocalInferenceEngine):
         raise TypeError("engine must implement name, load_model, and infer")
     engine.load_model(model_path, manifest, Path(root).resolve())
+    if engine.backend not in (ExecutionBackend.REAL_CUDA, ExecutionBackend.CPU_FALLBACK):
+        raise ValueError("inference engine must report REAL_CUDA or CPU_FALLBACK")
     output = engine.infer(prompt)
     if not isinstance(output, str):
         raise TypeError("inference engine must return text")
-    return LocalInferenceResult(True, engine.name, str(model_path), output)
+    return LocalInferenceResult(True, engine.backend, engine.name, str(model_path), output)
 
 
 class TransformersSafetensorsEngine:
     """Optional local-only Transformers adapter for safetensors model directories."""
 
     name = "transformers-safetensors"
+    backend = ExecutionBackend.CPU_FALLBACK
 
     def __init__(self, *, max_new_tokens=128):
         if max_new_tokens < 1:
@@ -236,8 +242,8 @@ class TransformersSafetensorsEngine:
         )
         self._model = AutoModelForCausalLM.from_pretrained(
             str(model_path), local_files_only=True, trust_remote_code=False,
-            use_safetensors=True, device_map="cpu"
-        )
+            use_safetensors=True
+        ).to("cpu")
         self._torch = torch
 
     def infer(self, prompt: str) -> str:
