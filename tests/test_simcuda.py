@@ -342,3 +342,25 @@ def test_legacy_spill_manifest_export_is_retained(tmp_path):
     import json
     snapshot = json.loads(output.read_text(encoding="utf-8"))
     assert record.tensor_id in snapshot
+
+
+def test_explicit_model_inventory_reports_verified_and_invalid_manifests(tmp_path):
+    from simcuda import inventory_local_models
+
+    model = tmp_path / "known.gguf"
+    model.write_bytes(b"known local fixture")
+    valid = tmp_path / "valid.json"
+    valid.write_text(
+        json.dumps({
+            "model_path": "known.gguf",
+            "sha256": hashlib.sha256(model.read_bytes()).hexdigest(),
+            "format": "gguf",
+        }),
+        encoding="utf-8",
+    )
+    invalid = tmp_path / "invalid.json"
+    invalid.write_text('{"model_path":"absent.gguf","sha256":"' + "0" * 64 + '","format":"gguf"}', encoding="utf-8")
+    entries = inventory_local_models([valid, invalid], root=tmp_path)
+    assert entries[0].verified is True
+    assert entries[1].verified is False
+    assert "FileNotFoundError" in entries[1].error
