@@ -55,6 +55,7 @@ class SpillStore:
         if self.metadata_path.is_symlink():
             raise ValueError("spill metadata path must not be a symbolic link")
         self.max_bytes = int(max_bytes)
+        self._data_path = self.path
         self._index = {}
         self._closed = False
         self.is_nvme = self._detect_nvme(self.path)
@@ -82,10 +83,16 @@ class SpillStore:
             raw = json.loads(self.metadata_path.read_text(encoding="utf-8"))
             if not isinstance(raw, dict) or raw.get("version") != _INDEX_VERSION:
                 raise ValueError("unsupported spill metadata format")
+            data_file = raw.get("data_file", self.path.name)
+            if not isinstance(data_file, str) or Path(data_file).name != data_file:
+                raise ValueError("invalid spill data filename in metadata")
+            self._data_path = self.path.parent / data_file
+            if self._data_path.is_symlink() or not self._data_path.is_file():
+                raise ValueError("spill data file referenced by metadata is missing or unsafe")
             records = raw.get("records")
             if not isinstance(records, dict):
                 raise ValueError("spill metadata records must be an object")
-            file_size = self.path.stat().st_size
+            file_size = self._data_path.stat().st_size
             total = 0
             for tensor_id, meta in records.items():
                 if not isinstance(meta, dict):
@@ -114,7 +121,7 @@ class SpillStore:
             raise IOError("unable to recover spill metadata safely") from exc
 
     def _write_index_atomic(self):
-        payload = json.dumps({"version": _INDEX_VERSION, "records": self._index},
+        payload = json.dumps({"version": _INDEX_VERSION, "data_file": self._data_path.name, "records": self._index},
                              sort_keys=True, separators=(",", ":")) + "\n"
         fd, temp_name = tempfile.mkstemp(prefix=self.metadata_path.name + ".", suffix=".tmp",
                                          dir=str(self.metadata_path.parent))
@@ -150,7 +157,7 @@ class SpillStore:
             raise IOError("spill storage quota exceeded")
         digest = hashlib.sha256(payload).hexdigest()
         tensor_id = uuid.uuid4().hex
-        with self.path.open("ab") as stream:
+        with self._data_path.open("ab") as stream:
             offset = stream.tell()
             stream.write(payload)
             stream.flush()
@@ -173,7 +180,7 @@ class SpillStore:
         if tensor_id not in self._index:
             raise KeyError(f"unknown spill id: {tensor_id}")
         meta = self._index[tensor_id]
-        with self.path.open("rb") as stream:
+        with self._data_path.open("rb") as stream:
             stream.seek(meta["offset"])
             payload = stream.read(meta["nbytes"])
         if len(payload) != meta["nbytes"] or hashlib.sha256(payload).hexdigest() != meta["sha256"]:
@@ -183,14 +190,17 @@ class SpillStore:
         return runtime.from_array(arr)
 
     def compact(self):
-        """Atomically rewrite only live records, reclaiming orphaned and deleted bytes."""
+        """Publish a compacted data generation through one atomic metadata swap."""
         self._ensure_open()
         fd, temp_name = tempfile.mkstemp(prefix=self.path.name + ".", suffix=".compact",
                                          dir=str(self.path.parent))
+        new_path = self.path.parent / (self.path.name + "." + uuid.uuid4().hex + ".data")
+        old_path = self._data_path
+        old_index = self._index
         updated = {}
         try:
-            with os.fdopen(fd, "wb") as target, self.path.open("rb") as source:
-                for tensor_id, meta in self._index.items():
+            with os.fdopen(fd, "wb") as target, old_path.open("rb") as source:
+                for tensor_id, meta in old_index.items():
                     source.seek(meta["offset"])
                     payload = source.read(meta["nbytes"])
                     if len(payload) != meta["nbytes"] or hashlib.sha256(payload).hexdigest() != meta["sha256"]:
@@ -200,14 +210,32 @@ class SpillStore:
                     updated[tensor_id] = {**meta, "offset": offset}
                 target.flush()
                 os.fsync(target.fileno())
-            os.replace(temp_name, self.path)
+            os.replace(temp_name, new_path)
+            self._data_path = new_path
             self._index = updated
-            self._write_index_atomic()
+            try:
+                # The metadata pointer is the commit point. Until it changes,
+                # recovery continues to use the previous complete data file.
+                self._write_index_atomic()
+            except Exception:
+                self._data_path = old_path
+                self._index = old_index
+                raise
+            if old_path != new_path:
+                try:
+                    old_path.unlink()
+                except OSError:
+                    pass
         except Exception:
             try:
                 os.unlink(temp_name)
             except OSError:
                 pass
+            if new_path.exists() and self._data_path != new_path:
+                try:
+                    new_path.unlink()
+                except OSError:
+                    pass
             raise
 
     def cleanup(self, tensor_id=None):
