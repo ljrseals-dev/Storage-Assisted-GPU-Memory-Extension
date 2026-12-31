@@ -60,30 +60,33 @@ def decode_gif(
     except UnidentifiedImageError as exc:
         raise ValueError("input is not a GIF or is not a readable GIF image") from exc
 
-    with opened as image:
-        if image.format != "GIF":
-            raise ValueError("input is not a GIF image")
-        width, height = image.size
-        if width < 1 or height < 1 or width * height > max_pixels:
-            raise ValueError("GIF canvas exceeds the configured pixel limit")
-
-        frames: list[GifFrame] = []
-        for frame in ImageSequence.Iterator(image):
-            if len(frames) >= max_frames:
-                raise ValueError("GIF exceeds the configured frame limit")
-            # Pillow's iterator exposes each frame with GIF disposal/compositing
-            # applied on the logical canvas; copy before the source advances.
-            rgba = np.asarray(frame.convert("RGBA"), dtype=np.uint8).copy()
-            if rgba.shape != (height, width, 4):
-                raise ValueError("GIF frame dimensions changed unexpectedly")
-            duration = int(frame.info.get("duration", default_duration_ms))
-            if duration < 0 or duration > MAX_FRAME_DURATION_MS:
-                raise ValueError("GIF frame duration is outside the supported range")
-            frames.append(GifFrame(rgba, duration or default_duration_ms))
-
-        if not frames:
-            raise ValueError("GIF contains no frames")
-        return GifAnimation(width, height, tuple(frames), int(image.info.get("loop", 0)))
+    try:
+        with opened as image:
+            if image.format != "GIF":
+                raise ValueError("input is not a GIF image")
+            width, height = image.size
+            if width < 1 or height < 1 or width * height > max_pixels:
+                raise ValueError("GIF canvas exceeds the configured pixel limit")
+    
+            frames: list[GifFrame] = []
+            for frame in ImageSequence.Iterator(image):
+                if len(frames) >= max_frames:
+                    raise ValueError("GIF exceeds the configured frame limit")
+                # Pillow's iterator exposes each frame with GIF disposal/compositing
+                # applied on the logical canvas; copy before the source advances.
+                rgba = np.asarray(frame.convert("RGBA"), dtype=np.uint8).copy()
+                if rgba.shape != (height, width, 4):
+                    raise ValueError("GIF frame dimensions changed unexpectedly")
+                duration = int(frame.info.get("duration", default_duration_ms))
+                if duration < 0 or duration > MAX_FRAME_DURATION_MS:
+                    raise ValueError("GIF frame duration is outside the supported range")
+                frames.append(GifFrame(rgba, duration or default_duration_ms))
+    
+            if not frames:
+                raise ValueError("GIF contains no frames")
+            return GifAnimation(width, height, tuple(frames), int(image.info.get("loop", 0)))
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError("malformed or unreadable GIF input") from exc
 
 
 def transform_frames(
