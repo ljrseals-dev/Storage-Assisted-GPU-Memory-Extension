@@ -52,6 +52,7 @@ class SpillStore:
         self.metadata_path = (Path(metadata_path).expanduser().absolute()
                               if metadata_path is not None
                               else self.path.with_name(self.path.name + ".index.json"))
+        self.metadata_path.parent.mkdir(parents=True, exist_ok=True)
         if self.metadata_path.is_symlink():
             raise ValueError("spill metadata path must not be a symbolic link")
         self.max_bytes = int(max_bytes)
@@ -264,3 +265,11 @@ class SpillStore:
 
     def __exit__(self, exc_type, exc, traceback):
         self.close()
+
+    def write_manifest(self, path):
+        """Write a compatibility snapshot of the current spill index."""
+        self._ensure_open()
+        Path(path).write_text(
+            json.dumps(self._index, sort_keys=True, indent=2) + "\\n",
+            encoding="utf-8",
+        )
