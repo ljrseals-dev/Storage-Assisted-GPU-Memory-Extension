@@ -199,3 +199,52 @@ def execute_local_inference(manifest, engine: LocalInferenceEngine, prompt: str,
     if not isinstance(output, str):
         raise TypeError("inference engine must return text")
     return LocalInferenceResult(True, engine.name, str(model_path), output)
+
+
+class TransformersSafetensorsEngine:
+    """Optional local-only Transformers adapter for safetensors model directories."""
+
+    name = "transformers-safetensors"
+
+    def __init__(self, *, max_new_tokens=128):
+        if max_new_tokens < 1:
+            raise ValueError("max_new_tokens must be positive")
+        self.max_new_tokens = int(max_new_tokens)
+        self._model = None
+        self._tokenizer = None
+        self._torch = None
+
+    def load_model(self, model_path: Path, manifest: LocalModelManifest) -> None:
+        if manifest.format.lower() != "safetensors" or not model_path.is_dir():
+            raise ValueError("TransformersSafetensorsEngine requires a safetensors model directory")
+        tokenizer_path = manifest.tokenizer_path
+        if tokenizer_path is None:
+            raise ValueError("safetensors inference requires an explicitly verified tokenizer_path")
+        try:
+            import torch
+            from transformers import AutoModelForCausalLM, AutoTokenizer
+        except ImportError as exc:
+            raise RuntimeError("torch and transformers are required for safetensors inference") from exc
+        root = model_path.parent
+        tokenizer_dir = _safe_artifact(root, tokenizer_path)
+        # local_files_only and trust_remote_code=False prevent implicit downloads
+        # and execution of model-supplied Python code.
+        self._tokenizer = AutoTokenizer.from_pretrained(
+            str(tokenizer_dir), local_files_only=True, trust_remote_code=False
+        )
+        self._model = AutoModelForCausalLM.from_pretrained(
+            str(model_path), local_files_only=True, trust_remote_code=False,
+            use_safetensors=True, device_map="cpu"
+        )
+        self._torch = torch
+
+    def infer(self, prompt: str) -> str:
+        if self._model is None or self._tokenizer is None:
+            raise RuntimeError("inference engine has not loaded a verified model")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("prompt must be a non-empty string")
+        inputs = self._tokenizer(prompt, return_tensors="pt")
+        with self._torch.no_grad():
+            generated = self._model.generate(**inputs, max_new_tokens=self.max_new_tokens)
+        prompt_tokens = inputs["input_ids"].shape[-1]
+        return self._tokenizer.decode(generated[0][prompt_tokens:], skip_special_tokens=True)
