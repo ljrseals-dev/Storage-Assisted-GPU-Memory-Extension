@@ -30,7 +30,7 @@ jobs:
         run: pytest
       - name: Compile package sources
         run: python -m compileall -q simcuda
-      - name: Build wheel without dependency resolution
+      - name: Build wheel with isolated build dependencies
         run: python -m pip wheel --no-deps --wheel-dir dist .
       - name: Validate wheel installation
         run: python -m pip install --no-deps --target wheel-install dist/*.whl
