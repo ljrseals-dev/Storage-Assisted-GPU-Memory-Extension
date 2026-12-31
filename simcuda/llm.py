@@ -15,7 +15,13 @@ _SUPPORTED_FORMATS = {"gguf", "safetensors"}
 def _safe_artifact(root: Path, relative: str) -> Path:
     if not isinstance(relative, str) or not relative.strip():
         raise ValueError("artifact paths must be non-empty strings")
-    candidate = (root / relative).resolve()
+    unresolved = root / relative
+    current = root
+    for part in unresolved.relative_to(root).parts if not unresolved.is_absolute() else ():
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("symbolic-link model artifacts are not accepted")
+    candidate = unresolved.resolve()
     try:
         candidate.relative_to(root)
     except ValueError as exc:
@@ -87,8 +93,11 @@ class LocalModelManifest:
             raise ValueError("model format must be gguf or safetensors")
         if self.format.lower() == "gguf" and model.suffix.lower() != ".gguf":
             raise ValueError("GGUF manifest must reference a .gguf model file")
-        if self.format.lower() == "safetensors" and model.suffix.lower() != ".safetensors":
-            raise ValueError("safetensors manifest must reference a .safetensors model file")
+        if self.format.lower() == "safetensors":
+            valid_file = model.is_file() and model.suffix.lower() == ".safetensors"
+            valid_directory = model.is_dir() and any(model.glob("*.safetensors"))
+            if not (valid_file or valid_directory):
+                raise ValueError("safetensors manifest must reference a .safetensors file or shard directory")
 
         optional = (
             ("tokenizer_path", self.tokenizer_path, self.tokenizer_sha256),
