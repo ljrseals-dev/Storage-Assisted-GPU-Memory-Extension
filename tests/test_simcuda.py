@@ -294,3 +294,49 @@ def test_offline_model_validation_does_not_open_network(tmp_path, monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", blocked_connect)
     plan = plan_llm_runtime(manifest, ExecutionBackend.CPU_FALLBACK, tmp_path)
     assert plan.network_allowed is False
+
+
+def test_missing_model_and_invalid_manifest_fail_closed(tmp_path):
+    missing = LocalModelManifest("missing.gguf", "0" * 64, "gguf")
+    with pytest.raises(FileNotFoundError):
+        missing.verify(tmp_path)
+    with pytest.raises(ValueError, match="64 hexadecimal"):
+        LocalModelManifest("missing.gguf", "not-a-hash", "gguf").verify(tmp_path)
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text('{"model_path": "x.gguf", "sha256": "0", "unexpected": true}', encoding="utf-8")
+    with pytest.raises(ValueError, match="unknown model manifest fields"):
+        LocalModelManifest.load(manifest_path)
+
+
+def test_missing_llama_cpp_dependency_is_reported_without_loading(monkeypatch, tmp_path):
+    import builtins
+    from simcuda.llm import LlamaCppEngine
+
+    model = tmp_path / "tiny.gguf"
+    model.write_bytes(b"fixture")
+    manifest = LocalModelManifest(
+        "tiny.gguf", hashlib.sha256(model.read_bytes()).hexdigest(), "gguf"
+    )
+    original_import = builtins.__import__
+
+    def import_without_llama(name, *args, **kwargs):
+        if name == "llama_cpp":
+            raise ImportError("simulated missing optional dependency")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_without_llama)
+    with pytest.raises(RuntimeError, match="not installed"):
+        from simcuda.llm import execute_local_inference
+        execute_local_inference(manifest, LlamaCppEngine(), "hello", tmp_path)
+
+
+def test_legacy_spill_manifest_export_is_retained(tmp_path):
+    rt = SimCudaRuntime(backend="simulated")
+    tensor = rt.from_array(np.arange(3, dtype=np.float32))
+    store = SpillStore(tmp_path / "compat.bin")
+    record = store.spill(tensor)
+    output = tmp_path / "legacy-index.json"
+    store.write_manifest(output)
+    import json
+    snapshot = json.loads(output.read_text(encoding="utf-8"))
+    assert record.tensor_id in snapshot
