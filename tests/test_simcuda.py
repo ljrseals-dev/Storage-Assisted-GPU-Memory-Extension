@@ -277,6 +277,8 @@ def test_auto_backend_falls_back_to_simulation_without_cupy(monkeypatch):
     monkeypatch.setattr("simcuda.runtime.importlib.util.find_spec", lambda name: None)
     runtime = SimCudaRuntime(backend="auto")
     assert runtime.backend is ExecutionBackend.SIMULATED_CUDA
+    assert "physical CUDA unavailable" in runtime.report().fallback_reason
+    assert runtime.operation_log()[0].operation == "backend_fallback"
     with pytest.raises(RuntimeError, match="REAL_CUDA requested"):
         SimCudaRuntime(backend="cuda")
 
