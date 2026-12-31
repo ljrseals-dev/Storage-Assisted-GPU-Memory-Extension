@@ -35,7 +35,7 @@ Example manifest:
 }
 ```
 
-A hash establishes identity relative to the supplied manifest; it does not establish that a model is safe or trustworthy. Do not load pickle-based model artifacts. The manifest example is a template, not a usable hash.
+`inventory_local_models([...])` inspects only explicitly supplied manifest paths and reports each as verified or invalid; it does not recursively scan arbitrary directories or download anything. A hash establishes identity relative to the supplied manifest; it does not establish that a model is safe or trustworthy. Do not load pickle-based model artifacts. The manifest example is a template, not a usable hash.
 
 ## Inference-engine boundary
 
