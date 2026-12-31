@@ -156,6 +156,10 @@ class SpillStore:
         live_bytes = sum(meta["nbytes"] for meta in self._index.values())
         if live_bytes + len(payload) > self.max_bytes:
             raise IOError("spill storage quota exceeded")
+        if self._data_path.stat().st_size + len(payload) > self.max_bytes:
+            self.compact()
+        if self._data_path.stat().st_size + len(payload) > self.max_bytes:
+            raise IOError("spill storage quota exceeded after compaction")
         digest = hashlib.sha256(payload).hexdigest()
         tensor_id = uuid.uuid4().hex
         with self._data_path.open("ab") as stream:
