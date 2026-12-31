@@ -2,7 +2,7 @@ name: SimCUDA offline runtime
 on:
   push:
     branches: ["simcuda/**"]
-    paths: ["simcuda/**", "tests/**", "pyproject.toml", ".github/workflows/simcuda.yml"]
+    paths: ["simcuda/**", "tests/**", "pyproject.toml", "README.md", "docs/**", ".github/workflows/simcuda.yml"]
   pull_request:
     paths: ["simcuda/**", "tests/**", "pyproject.toml", ".github/workflows/simcuda.yml"]
   workflow_dispatch:
