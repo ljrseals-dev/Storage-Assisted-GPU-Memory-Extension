@@ -50,14 +50,16 @@ def decode_gif(
     default_duration_ms: int = 100,
 ) -> GifAnimation:
     """Decode a GIF into bounded, composited RGBA frames without network access."""
-    if max_frames < 1 or max_pixels < 1:
-        raise ValueError("max_frames and max_pixels must be positive")
-    if not 1 <= default_duration_ms <= MAX_FRAME_DURATION_MS:
+    if (isinstance(max_frames, bool) or not isinstance(max_frames, int) or max_frames < 1
+            or isinstance(max_pixels, bool) or not isinstance(max_pixels, int) or max_pixels < 1):
+        raise ValueError("max_frames and max_pixels must be positive integers")
+    if (isinstance(default_duration_ms, bool) or not isinstance(default_duration_ms, int)
+            or not 1 <= default_duration_ms <= MAX_FRAME_DURATION_MS):
         raise ValueError("default_duration_ms is outside the supported range")
 
     try:
         opened = _open_source(source)
-    except UnidentifiedImageError as exc:
+    except (UnidentifiedImageError, OSError, SyntaxError, TypeError, Image.DecompressionBombError) as exc:
         raise ValueError("input is not a GIF or is not a readable GIF image") from exc
 
     try:
