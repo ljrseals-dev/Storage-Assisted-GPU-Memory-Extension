@@ -53,6 +53,7 @@ class RuntimeReport:
     memory_limit_bytes: int
     operation_count: int
     network_used: bool = False
+    fallback_reason: str | None = None
 
 
 class SimCudaRuntime:
@@ -83,6 +84,10 @@ class SimCudaRuntime:
             self.backend = ExecutionBackend.CPU_FALLBACK
         else:
             raise ValueError("backend must be auto, cuda, simulated, or cpu")
+        self.fallback_reason = None
+        if backend == "auto" and not physical:
+            self.fallback_reason = "physical CUDA unavailable; selected SIMULATED_CUDA using NumPy on CPU"
+            self._records.append(OperationRecord("backend_fallback", self.backend, 0, 0, self.fallback_reason))
 
         if self.backend is ExecutionBackend.REAL_CUDA:
             props = self._cupy.cuda.runtime.getDeviceProperties(0)
@@ -143,12 +148,10 @@ class SimCudaRuntime:
         # Account only after the underlying allocation succeeds.
         try:
             arr = self._xp().full(shape, fill, dtype=dtype)
-        except Exception as exc:
+        except MemoryError as exc:
             if self.backend is ExecutionBackend.REAL_CUDA:
                 raise
-            if "memory" in str(exc).lower():
-                raise OutOfMemoryError("host allocation failed") from exc
-            raise
+            raise OutOfMemoryError("host allocation failed") from exc
         tensor = Tensor(arr, self.backend, self)
         self._allocated += nbytes
         self._records.append(OperationRecord("allocate", self.backend, 0, nbytes))
@@ -225,7 +228,7 @@ class SimCudaRuntime:
 
     def report(self):
         return RuntimeReport(self.requested_backend, self.backend, self.device, self._allocated,
-                             self.memory_limit_bytes, len(self._records), False)
+                             self.memory_limit_bytes, len(self._records), False, self.fallback_reason)
 
     def operation_log(self):
         return tuple(self._records)
