@@ -4,7 +4,7 @@ from .types import ExecutionBackend, DeviceInfo, SimCudaError, OutOfMemoryError,
 from .storage import SpillStore, SpillRecord
 from .llm import (
     LocalModelManifest, LLMRuntimePlan, LocalInferenceEngine,
-    LocalInferenceResult, LlamaCppEngine, plan_llm_runtime, execute_local_inference,
+    LocalInferenceResult, LlamaCppEngine, TransformersSafetensorsEngine,\n    plan_llm_runtime, execute_local_inference,
 )
 from .media import GifAnimation, GifFrame, decode_gif, transform_frames, grayscale, encode_gif
 
@@ -12,7 +12,7 @@ __all__ = [
     "SimCudaRuntime", "Tensor", "RuntimeReport", "ExecutionBackend", "DeviceInfo",
     "SimCudaError", "OutOfMemoryError", "UnsupportedOperation", "SpillStore",
     "SpillRecord", "LocalModelManifest", "LLMRuntimePlan", "LocalInferenceEngine",
-    "LocalInferenceResult", "LlamaCppEngine", "plan_llm_runtime", "execute_local_inference",
+    "LocalInferenceResult", "LlamaCppEngine", "TransformersSafetensorsEngine",\n    "plan_llm_runtime", "execute_local_inference",
     "GifAnimation", "GifFrame", "decode_gif", "transform_frames", "grayscale",
     "encode_gif",
 ]
