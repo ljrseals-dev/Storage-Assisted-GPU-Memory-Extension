@@ -270,6 +270,6 @@ class SpillStore:
         """Write a compatibility snapshot of the current spill index."""
         self._ensure_open()
         Path(path).write_text(
-            json.dumps(self._index, sort_keys=True, indent=2) + "\\n",
+            json.dumps(self._index, sort_keys=True, indent=2) + "\n",
             encoding="utf-8",
         )
