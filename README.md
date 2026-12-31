@@ -156,3 +156,58 @@ README.md       # This file
 Code in this directory is provided under the same terms as the parent
 repository (BSD 2-Clause unless otherwise noted).  KvikIO, CuPy, CUDA and
 related NVIDIA components remain under their respective licenses.
+
+
+## SimCUDA offline runtime
+
+The repository also contains the `simcuda` package for offline CUDA-shaped tensor testing and local LLM integration. This is a separate CPU-first software layer; it does not replace the existing KvikIO/cuFile GDS implementation described above.
+
+- `REAL_CUDA`: optional CuPy operations after physical CUDA device discovery.
+- `SIMULATED_CUDA`: NumPy operations on CPU; no GPU acceleration.
+- `CPU_FALLBACK`: explicitly selected NumPy CPU execution.
+- `NVME_STAGED`: filesystem spill/restore. The record separately reports best-effort NVMe identification; this label alone does not prove NVMe or GPUDirect Storage.
+
+### Install and verify
+
+```bash
+python -m pip install -e ".[test]"
+python -m pytest
+```
+
+Optional inference adapters are installed separately:
+
+```bash
+python -m pip install -e ".[llm-llama]"          # GGUF / llama.cpp
+python -m pip install -e ".[llm-transformers]"   # local safetensors / Transformers
+```
+
+### Local-only model use
+
+Create a manifest for an already-present local model. The model SHA-256 must be independently obtained and reviewed; tokenizer and configuration paths, when provided, also require hashes. Directory hashes use sorted relative file names, a NUL separator, and each file's bytes.
+
+```python
+from simcuda import (
+    ExecutionBackend, LocalModelManifest, SimCudaRuntime,
+    LlamaCppEngine, execute_local_inference, plan_llm_runtime,
+)
+
+manifest = LocalModelManifest.load("models/manifest.json")
+runtime = SimCudaRuntime(backend="simulated")
+plan = plan_llm_runtime(manifest, runtime.backend, root=".")
+print(plan.note)  # planning and validation only; no inference has run
+
+engine = LlamaCppEngine()  # local GGUF only; optional dependency
+result = execute_local_inference(manifest, engine, "Summarize this local document.", root=".")
+assert result.executed
+print(result.output)
+```
+
+For a safetensors directory, use `TransformersSafetensorsEngine` with the `llm-transformers` extra and a verified local tokenizer directory. That adapter sets `local_files_only=True`, `trust_remote_code=False`, and CPU device placement. Neither adapter downloads models. The selected inference engine is independent of the SimCUDA tensor backend; simulated tensors do not accelerate transformer inference.
+
+### Storage staging
+
+`SpillStore` persists a SHA-256 checked sidecar index, enforces a live-byte quota, and uses atomic metadata replacement. Compaction publishes a new data generation through the metadata pointer so interrupted compaction can recover the prior generation. Multi-process concurrent writers are not supported. NVMe identification is best-effort via Linux sysfs; GPUDirect Storage is never inferred by this adapter and remains independently validated by the KvikIO/cuFile path.
+
+### Verification boundaries
+
+The SimCUDA workflow tests Python 3.10–3.12, compiles package sources, and builds/installs a wheel. CI environment variables request offline behavior for Hugging Face clients, but this is not an air-gap test. Physical RTX 3060 CUDA, actual GDS transfers, physical NVMe, network isolation, and end-to-end model inference remain separate acceptance tests requiring the corresponding hardware or local model artifacts.
