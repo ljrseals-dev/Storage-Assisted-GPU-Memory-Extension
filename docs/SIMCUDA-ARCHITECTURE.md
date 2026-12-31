@@ -39,7 +39,7 @@ A hash establishes identity relative to the supplied manifest; it does not estab
 
 ## Inference-engine boundary
 
-Planning (`plan_llm_runtime`) verifies files and reports a proposed backend. It does not load a model or claim inference. `execute_local_inference` verifies again, calls an explicit `LocalInferenceEngine` adapter to load the local artifact, calls its inference method, and returns `executed=True` only after a text result is returned.
+Planning (`plan_llm_runtime`) verifies files and reports a proposed backend. It does not load a model or claim inference. `execute_local_inference` verifies again, calls an explicit `LocalInferenceEngine` adapter to load the local artifact, calls its inference method, and returns `executed=True` only after a text result is returned. The result also records the engine-reported execution backend; both bundled adapters explicitly use `CPU_FALLBACK`.
 
 - `LlamaCppEngine`: optional `llama-cpp-python` adapter for local GGUF files.
 - `TransformersSafetensorsEngine`: optional `torch`, `transformers`, and `safetensors` adapter for a local safetensors directory and verified tokenizer directory. It uses `local_files_only=True`, `trust_remote_code=False`, and CPU placement.
