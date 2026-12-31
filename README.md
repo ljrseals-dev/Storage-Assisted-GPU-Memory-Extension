@@ -172,6 +172,7 @@ The repository also contains the `simcuda` package for offline CUDA-shaped tenso
 ```bash
 python -m pip install -e ".[test]"
 python -m pytest
+python examples/offline_fixture.py
 ```
 
 Optional inference adapters are installed separately:
