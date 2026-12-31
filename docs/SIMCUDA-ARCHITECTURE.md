@@ -1,58 +1,85 @@
-# SimCUDA Offline LLM Runtime
+# SimCUDA offline runtime architecture
 
-## Purpose and limits
+## Scope and truthful backend identity
 
-SimCUDA exposes a small CUDA-shaped tensor API for offline development, deterministic testing, and runtime planning. In simulation mode it executes supported operations with NumPy on the CPU. It is not a CUDA driver, does not create a physical GPU, does not compile PTX, and does not accelerate transformer inference.
+SimCUDA is a CPU-first CUDA-shaped tensor API, optional physical CuPy dispatch, local artifact verification, local inference adapters, bounded filesystem staging, and a Pillow/NumPy GIF pipeline. It is not a CUDA driver, PTX compiler, general GPU emulator, or transformer accelerator.
 
-Supported operations: allocation, addition, matrix multiplication, ReLU, softmax, and synchronization. Unsupported features must raise an explicit error or use a separately identified CPU fallback.
+| Backend | Actual behavior | Evidence required |
+|---|---|---|
+| `REAL_CUDA` | CuPy operations on a discovered physical CUDA device | CuPy device query and successful device operation |
+| `SIMULATED_CUDA` | NumPy operations on CPU with a virtual device description | Runtime report and operation records |
+| `CPU_FALLBACK` | Explicit NumPy CPU operations | Runtime report and operation records |
+| `NVME_STAGED` | Tensor bytes staged through a filesystem file | Spill record and SHA-256 restore check; NVMe is reported separately |
 
-## Execution labels
+The display-driver virtual framebuffer is a display/testing integration, never a compute device. NULLMOTH and adjacent repositories remain read-only descriptors unless a separately pinned and explicitly configured adapter is implemented.
 
-- REAL_CUDA: CuPy imported, a CUDA device was queried successfully, and operations dispatch to CuPy.
-- SIMULATED_CUDA: CUDA-shaped operations execute with NumPy on the CPU.
-- CPU_FALLBACK: explicitly selected CPU execution path.
-- NVME_STAGED: tensor bytes were staged through a caller-selected filesystem path. This does not prove the path is NVMe or that GPUDirect Storage was used.
+## Runtime and tensor lifecycle
 
-## Operating modes
+The runtime supports allocation, addition, matrix multiplication, ReLU, softmax, synchronization, and explicit release. Shapes and numeric dtypes are validated. Addition requires equal shapes; matrix multiplication validates rank and inner dimensions. Allocation accounting changes only after successful allocation. A released tensor handle is invalidated and cannot be reused. Every operation record includes its actual backend.
 
-1. Offline: no model download is performed. Local model/tokenizer artifacts are verified against a caller-provided SHA-256 manifest.
-2. Air-gapped: tests/runtime do not access the network. Model acquisition and dependency provisioning are external explicit steps. A local wheelhouse and dependency lockfile are recommended.
-3. Hardware accelerated: optional CuPy dispatch is selected only after physical device discovery. CUDA driver/runtime compatibility remains the host operator's responsibility.
+The optional CuPy probe requires an importable CuPy package, at least one CUDA device, and a successful device-properties query. Explicit CUDA selection fails if that probe fails. CuPy remains optional. No CUDA behavior is inferred from display devices or storage staging.
 
-## LLM integration boundary
+## Offline model artifacts
 
-plan_llm_runtime verifies local model files and describes the tensor backend. It does not load GGUF, safetensors, or transformer weights and does not implement a tokenizer or inference engine. Connect it to a separately installed, pinned local engine such as llama.cpp or a compatible Transformers runtime. NumPy simulation is never a GPU inference substitute.
+`LocalModelManifest` accepts GGUF files or safetensors files/directories. The model requires a 64-character SHA-256 digest. Optional tokenizer and configuration artifacts require both a path and digest. Directory hashes are deterministic: sorted relative file names, a NUL byte, then file contents for each file. Symlinked paths, path traversal, unsupported formats, missing artifacts, malformed hashes, and digest mismatches fail closed.
 
-## Storage integration
+Example manifest:
 
-SpillStore writes contiguous tensor bytes to an explicitly selected file, records shape/dtype/offset and SHA-256, and verifies integrity before restore. This is a correctness prototype, not a production allocator: it has no eviction policy, quotas, crash recovery journal, encryption, multi-process locking, or guaranteed secure deletion. Existing GDS/KvikIO remains separate and must independently report GDS versus POSIX compatibility.
-
-## Adjacent repository adapters
-
-- NULLMOTH delivery kit: read-only capability/reporting adapter. It does not change NvmCal, pinned upstream source, firmware, kexts, or acceptance evidence.
-- Storage-Assisted-GPU-Memory-Extension: optional explicit tensor spill bridge. Real GDS remains controlled by the existing KvikIO/cuFile path and its own validation.
-- display-driver: telemetry-only integration. QEMU framebuffer modes do not expose CUDA compute and are not treated as GPUs.
-
-## Security and determinism
-
-No automatic downloads, telemetry, shell execution, model code execution, or driver installation. Verify model hashes before use. Never load untrusted pickle-based model artifacts. A hash proves file identity relative to the supplied manifest, not safety or provenance.
-
-## Acceptance
-
-Run python -m pip install -e ".[test]" and pytest. Air-gap validation should additionally run tests in a network-disabled container and inspect host-level network telemetry. Actual CUDA parity, GDS transfers, and LLM engine inference require separately provisioned hardware and are not proven by CPU CI.
-
-## GIF image pipeline
-
-The GIF media workflow is implemented in `simcuda.media` using Pillow and NumPy on the CPU. `decode_gif` reads local GIF bytes/files only, composites frames to RGBA, preserves per-frame durations and loop metadata, and enforces configurable frame-count and canvas-pixel limits. `transform_frames` applies a caller-supplied transform with strict output shape/dtype validation; `grayscale` is a deterministic example. `encode_gif` writes a new animation and can also return the encoded bytes. No URL fetching, model download, telemetry, shell execution, or CUDA acceleration is involved in this image path.
-
-Example:
-
-```python
-from simcuda.media import decode_gif, grayscale, encode_gif
-
-animation = decode_gif("input.gif", max_frames=120, max_pixels=8_000_000)
-processed = grayscale(animation)
-encode_gif(processed, "output.gif")
+```json
+{
+  "model_path": "models/tiny.gguf",
+  "sha256": "REPLACE_WITH_VERIFIED_64_HEX_SHA256",
+  "format": "gguf",
+  "tokenizer_path": "models/tokenizer",
+  "tokenizer_sha256": "REPLACE_WITH_VERIFIED_TOKENIZER_TREE_SHA256"
+}
 ```
 
-Pillow's GIF encoder quantizes frames to the GIF palette, so round-trip pixel values may be quantized; tests assert frame count, timing, loop metadata, dimensions, and grayscale channel equality rather than exact RGB identity.
+`inventory_local_models([...])` inspects only explicitly supplied manifest paths and reports each as verified or invalid; it does not recursively scan arbitrary directories or download anything. A hash establishes identity relative to the supplied manifest; it does not establish that a model is safe or trustworthy. Do not load pickle-based model artifacts. The manifest example is a template, not a usable hash.
+
+## Inference-engine boundary
+
+Planning (`plan_llm_runtime`) verifies files and reports a proposed backend. It does not load a model or claim inference. `execute_local_inference` verifies again, calls an explicit `LocalInferenceEngine` adapter to load the local artifact, calls its inference method, and returns `executed=True` only after a text result is returned. The result also records the engine-reported execution backend; both bundled adapters explicitly use `CPU_FALLBACK`.
+
+- `LlamaCppEngine`: optional `llama-cpp-python` adapter for local GGUF files.
+- `TransformersSafetensorsEngine`: optional `torch`, `transformers`, and `safetensors` adapter for a local safetensors directory and verified tokenizer directory. It uses `local_files_only=True`, `trust_remote_code=False`, and CPU placement.
+- Custom engines must implement the same explicit adapter contract and must not download or execute untrusted remote code.
+
+Install optional adapters using `.[llm-llama]` or `.[llm-transformers]`. Provision dependencies and model files separately, preferably from a reviewed offline wheelhouse. The tensor backend and inference engine are separate: selecting `SIMULATED_CUDA` does not accelerate either adapter. Actual GPU inference requires an independently configured engine build and hardware verification.
+
+## Storage staging and recovery
+
+`SpillStore` writes payload bytes, flushes and fsyncs them, then atomically replaces a JSON sidecar index. The index stores offsets, shapes, dtypes, lengths, and SHA-256 digests. On restart, metadata is validated against the selected data generation and file length. Corrupt or incomplete metadata fails closed; payload hashes are checked before restore.
+
+A live-byte quota is enforced. Cleanup updates metadata and compacts live records into a new data generation. The atomic metadata pointer is the compaction commit point: a crash before pointer replacement leaves the previous generation authoritative; a crash afterward leaves the new generation authoritative. Orphan generation files may require operator cleanup. Concurrent multi-process writers are not supported. Secure deletion, encryption, eviction, and multi-process locking are not provided.
+
+NVMe identification is best-effort on Linux using the mounted device's sysfs path. `is_nvme` is reported separately from `NVME_STAGED`. GPUDirect Storage is not detected or claimed by SimCUDA. The existing KvikIO/cuFile implementation remains the authoritative GDS path and must be tested with its own counters and hardware.
+
+## GIF pipeline
+
+`simcuda.media` uses Pillow and NumPy on CPU. It decodes local files and byte streams, composites frames to full-canvas RGBA, preserves per-frame durations and loop metadata, enforces frame-count and canvas-pixel limits, validates transform output, encodes GIF, and supports round-trip re-decoding. Palette quantization means exact RGB identity is not guaranteed. GIF alpha/transparency is quantized to GIF's palette/transparency model; callers should test their own transparency/disposal use cases. No GPU acceleration is claimed.
+
+## Offline and security controls
+
+Normal model validation and inference use only supplied local paths. No automatic downloads, telemetry, shell execution, model-supplied Python execution, or remote-code trust are implemented. The Transformers adapter explicitly disables remote code and remote file lookup. CI sets Hugging Face offline/telemetry environment variables, but those variables alone do not demonstrate network isolation. A physical air-gap test requires OS/container network isolation plus independent observation.
+
+## Minimal offline fixture
+
+Run `python examples/offline_fixture.py` to create a temporary local fixture file, compute its SHA-256, verify it, and print the simulated backend plan. The fixture is deliberately not a valid language model; this example demonstrates local validation and planning only, not inference. No model is downloaded.
+
+## Reproducible checks
+
+```bash
+python -m pip install -e ".[test]"
+python -m pytest
+python -m compileall -q simcuda
+python -m pip wheel --no-deps --no-build-isolation --wheel-dir dist .
+```
+
+GitHub Actions runs the suite on Python 3.10, 3.11, and 3.12, compiles package sources, and builds/installs a wheel. Hardware acceptance remains separate:
+
+- RTX 3060 physical CUDA: NOT VERIFIED until run on the target GPU.
+- GPUDirect Storage: NOT VERIFIED until cuFile/KvikIO path and GDS counters independently confirm it.
+- Physical NVMe: NOT VERIFIED unless the host's device identification is confirmed.
+- End-to-end local LLM inference: NOT VERIFIED until an actual local model and engine execute.
+- Physical air-gap: NOT VERIFIED until network isolation is demonstrated.

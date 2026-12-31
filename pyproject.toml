@@ -13,6 +13,8 @@ dependencies = ["numpy>=1.24", "Pillow>=10"]
 
 [project.optional-dependencies]
 cuda = ["cupy-cuda12x"]
+llm-llama = ["llama-cpp-python"]
+llm-transformers = ["torch", "transformers", "safetensors"]
 test = ["pytest>=7"]
 
 [tool.setuptools]
