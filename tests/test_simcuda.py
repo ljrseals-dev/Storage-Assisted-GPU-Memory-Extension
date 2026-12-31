@@ -230,7 +230,7 @@ def test_local_inference_only_reports_success_after_engine_returns(tmp_path):
         def __init__(self):
             self.loaded = False
 
-        def load_model(self, model_path, checked_manifest):
+        def load_model(self, model_path, checked_manifest, root):
             assert model_path == model
             assert checked_manifest is manifest
             self.loaded = True
