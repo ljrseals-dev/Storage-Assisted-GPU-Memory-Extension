@@ -1,8 +1,52 @@
-"""Offline local-model verification and honest LLM execution planning."""
+"""Strict local artifact verification and an explicit offline inference-engine boundary."""
 from dataclasses import dataclass
 from pathlib import Path
-import hashlib, json
+from typing import Protocol, runtime_checkable
+import hashlib
+import json
+import re
+
 from .types import ExecutionBackend
+
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_SUPPORTED_FORMATS = {"gguf", "safetensors"}
+
+
+def _safe_artifact(root: Path, relative: str) -> Path:
+    if not isinstance(relative, str) or not relative.strip():
+        raise ValueError("artifact paths must be non-empty strings")
+    candidate = (root / relative).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("artifact path escapes the configured model root") from exc
+    if candidate.is_symlink():
+        raise ValueError("symbolic-link model artifacts are not accepted")
+    return candidate
+
+
+def _hash_artifact(path: Path) -> str:
+    digest = hashlib.sha256()
+    if path.is_file():
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    if path.is_dir():
+        files = sorted(p for p in path.rglob("*") if p.is_file())
+        if not files:
+            raise ValueError(f"artifact directory is empty: {path}")
+        for item in files:
+            if item.is_symlink():
+                raise ValueError("symbolic links inside artifact directories are not accepted")
+            digest.update(item.relative_to(path).as_posix().encode("utf-8"))
+            digest.update(b"\0")
+            with item.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+        return digest.hexdigest()
+    raise FileNotFoundError(f"local model artifact missing: {path}")
+
 
 @dataclass(frozen=True)
 class LocalModelManifest:
@@ -10,20 +54,56 @@ class LocalModelManifest:
     sha256: str
     format: str = "unknown"
     tokenizer_path: str | None = None
+    tokenizer_sha256: str | None = None
+    config_path: str | None = None
+    config_sha256: str | None = None
+
     @classmethod
-    def load(cls,manifest_path):
-        raw=json.loads(Path(manifest_path).read_text(encoding="utf-8"))
-        if not {"model_path","sha256"}.issubset(raw): raise ValueError("model manifest requires model_path and sha256")
-        return cls(**{k:raw[k] for k in ("model_path","sha256","format","tokenizer_path") if k in raw})
-    def verify(self,root="."):
-        path=Path(root,self.model_path).resolve()
-        if not path.is_file(): raise FileNotFoundError(f"local model artifact missing: {path}")
-        digest=hashlib.sha256()
-        with path.open("rb") as stream:
-            for chunk in iter(lambda:stream.read(1024*1024),b""): digest.update(chunk)
-        if digest.hexdigest().lower()!=self.sha256.lower(): raise ValueError("local model SHA-256 mismatch")
-        if self.tokenizer_path and not Path(root,self.tokenizer_path).exists(): raise FileNotFoundError("local tokenizer artifact missing")
-        return path
+    def load(cls, manifest_path):
+        raw = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("model manifest must be a JSON object")
+        allowed = {"model_path", "sha256", "format", "tokenizer_path",
+                   "tokenizer_sha256", "config_path", "config_sha256"}
+        unknown = set(raw) - allowed
+        if unknown:
+            raise ValueError(f"unknown model manifest fields: {', '.join(sorted(unknown))}")
+        required = {"model_path", "sha256"}
+        if not required.issubset(raw):
+            raise ValueError("model manifest requires model_path and sha256")
+        return cls(**raw)
+
+    def verify(self, root="."):
+        root_path = Path(root).resolve()
+        if not _SHA256_RE.fullmatch(self.sha256 or ""):
+            raise ValueError("model SHA-256 must contain exactly 64 hexadecimal characters")
+        model = _safe_artifact(root_path, self.model_path)
+        if not model.is_file():
+            raise FileNotFoundError(f"local model artifact missing: {model}")
+        if _hash_artifact(model).lower() != self.sha256.lower():
+            raise ValueError("local model SHA-256 mismatch")
+
+        if self.format.lower() not in _SUPPORTED_FORMATS:
+            raise ValueError("model format must be gguf or safetensors")
+        if self.format.lower() == "gguf" and model.suffix.lower() != ".gguf":
+            raise ValueError("GGUF manifest must reference a .gguf model file")
+        if self.format.lower() == "safetensors" and model.suffix.lower() != ".safetensors":
+            raise ValueError("safetensors manifest must reference a .safetensors model file")
+
+        optional = (
+            ("tokenizer_path", self.tokenizer_path, self.tokenizer_sha256),
+            ("config_path", self.config_path, self.config_sha256),
+        )
+        for label, relative, expected in optional:
+            if relative is None and expected is None:
+                continue
+            if relative is None or expected is None or not _SHA256_RE.fullmatch(expected or ""):
+                raise ValueError(f"{label} requires a path and a valid SHA-256 digest")
+            artifact = _safe_artifact(root_path, relative)
+            if _hash_artifact(artifact).lower() != expected.lower():
+                raise ValueError(f"{label} SHA-256 mismatch")
+        return model
+
 
 @dataclass(frozen=True)
 class LLMRuntimePlan:
@@ -33,13 +113,80 @@ class LLMRuntimePlan:
     network_allowed: bool
     note: str
 
-def plan_llm_runtime(model,runtime_backend,root=".",network_allowed=False):
-    """Verify local files and describe the execution boundary; does not load a model."""
-    path=model.verify(root)
+
+def plan_llm_runtime(model, runtime_backend, root=".", network_allowed=False):
+    """Validate local artifacts and report a plan; this function never loads or infers."""
+    if network_allowed:
+        raise ValueError("offline model planning does not permit network access")
+    if not isinstance(runtime_backend, ExecutionBackend) or runtime_backend is ExecutionBackend.NVME_STAGED:
+        raise ValueError("runtime_backend must be REAL_CUDA, SIMULATED_CUDA, or CPU_FALLBACK")
+    path = model.verify(root)
     if runtime_backend is ExecutionBackend.SIMULATED_CUDA:
-        note="CUDA-shaped tensor operations run on CPU; this does not accelerate transformer inference as a GPU."
+        note = "CUDA-shaped tensor operations run on CPU; this does not accelerate transformer inference."
     elif runtime_backend is ExecutionBackend.CPU_FALLBACK:
-        note="Inference must use a local CPU engine; no network access is required."
+        note = "A separately installed local CPU inference engine must execute inference."
     else:
-        note="Use the selected backend only if the separately pinned inference engine supports it."
-    return LLMRuntimePlan(str(path),runtime_backend,"caller-supplied-local-engine",bool(network_allowed),note)
+        note = "A separately installed inference engine must independently support the physical CUDA device."
+    return LLMRuntimePlan(str(path), runtime_backend, "caller-supplied-local-engine", False, note)
+
+
+@runtime_checkable
+class LocalInferenceEngine(Protocol):
+    """Adapter contract. Implementations must load only the supplied local artifact."""
+
+    name: str
+
+    def load_model(self, model_path: Path, manifest: LocalModelManifest) -> None: ...
+    def infer(self, prompt: str) -> str: ...
+
+
+@dataclass(frozen=True)
+class LocalInferenceResult:
+    executed: bool
+    engine: str
+    model_path: str
+    output: str
+
+
+class LlamaCppEngine:
+    """Optional llama-cpp-python adapter for local GGUF files; never downloads models."""
+
+    name = "llama-cpp-python"
+
+    def __init__(self, *, n_ctx=2048, max_tokens=256):
+        if n_ctx < 1 or max_tokens < 1:
+            raise ValueError("n_ctx and max_tokens must be positive")
+        self.n_ctx = int(n_ctx)
+        self.max_tokens = int(max_tokens)
+        self._model = None
+
+    def load_model(self, model_path: Path, manifest: LocalModelManifest) -> None:
+        if manifest.format.lower() != "gguf":
+            raise ValueError("LlamaCppEngine supports GGUF models only")
+        try:
+            from llama_cpp import Llama
+        except ImportError as exc:
+            raise RuntimeError("llama-cpp-python is not installed; no model was loaded") from exc
+        self._model = Llama(model_path=str(model_path), n_ctx=self.n_ctx, verbose=False)
+
+    def infer(self, prompt: str) -> str:
+        if self._model is None:
+            raise RuntimeError("inference engine has not loaded a verified model")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("prompt must be a non-empty string")
+        result = self._model(prompt, max_tokens=self.max_tokens)
+        return str(result["choices"][0]["text"])
+
+
+def execute_local_inference(manifest, engine: LocalInferenceEngine, prompt: str, root="."):
+    """Verify artifacts, load through an explicit adapter, and return only actual inference output."""
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("prompt must be a non-empty string")
+    model_path = manifest.verify(root)
+    if not isinstance(engine, LocalInferenceEngine):
+        raise TypeError("engine must implement name, load_model, and infer")
+    engine.load_model(model_path, manifest)
+    output = engine.infer(prompt)
+    if not isinstance(output, str):
+        raise TypeError("inference engine must return text")
+    return LocalInferenceResult(True, engine.name, str(model_path), output)
