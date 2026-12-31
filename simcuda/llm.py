@@ -39,7 +39,10 @@ def _hash_artifact(path: Path) -> str:
                 digest.update(chunk)
         return digest.hexdigest()
     if path.is_dir():
-        files = sorted(p for p in path.rglob("*") if p.is_file())
+        entries = list(path.rglob("*"))
+        if any(item.is_symlink() for item in entries):
+            raise ValueError("symbolic links inside artifact directories are not accepted")
+        files = sorted(p for p in entries if p.is_file())
         if not files:
             raise ValueError(f"artifact directory is empty: {path}")
         for item in files:
@@ -89,7 +92,7 @@ class LocalModelManifest:
         if _hash_artifact(model).lower() != self.sha256.lower():
             raise ValueError("local model SHA-256 mismatch")
 
-        if self.format.lower() not in _SUPPORTED_FORMATS:
+        if not isinstance(self.format, str) or self.format.lower() not in _SUPPORTED_FORMATS:
             raise ValueError("model format must be gguf or safetensors")
         if self.format.lower() == "gguf" and model.suffix.lower() != ".gguf":
             raise ValueError("GGUF manifest must reference a .gguf model file")
@@ -214,7 +217,7 @@ class TransformersSafetensorsEngine:
         self._tokenizer = None
         self._torch = None
 
-    def load_model(self, model_path: Path, manifest: LocalModelManifest) -> None:
+    def load_model(self, model_path: Path, manifest: LocalModelManifest, root: Path) -> None:
         if manifest.format.lower() != "safetensors" or not model_path.is_dir():
             raise ValueError("TransformersSafetensorsEngine requires a safetensors model directory")
         tokenizer_path = manifest.tokenizer_path
