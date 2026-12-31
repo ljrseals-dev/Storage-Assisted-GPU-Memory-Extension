@@ -255,3 +255,42 @@ def test_llm_planner_rejects_network_and_staged_backend(tmp_path):
         plan_llm_runtime(manifest, ExecutionBackend.CPU_FALLBACK, tmp_path, network_allowed=True)
     with pytest.raises(ValueError, match="runtime_backend"):
         plan_llm_runtime(manifest, ExecutionBackend.NVME_STAGED, tmp_path)
+
+
+
+def test_gif_transparency_is_preserved_as_binary_alpha():
+    from simcuda.media import GifAnimation, GifFrame
+
+    pixels = np.zeros((2, 2, 4), dtype=np.uint8)
+    pixels[:, :, :3] = (20, 100, 200)
+    pixels[:, :, 3] = 255
+    pixels[0, 0, 3] = 0
+    animation = GifAnimation(2, 2, (GifFrame(pixels, 100),), loop=0)
+    decoded = decode_gif(encode_gif(animation))
+    assert decoded.frames[0].pixels[0, 0, 3] == 0
+    assert decoded.frames[0].pixels[1, 1, 3] == 255
+
+
+def test_auto_backend_falls_back_to_simulation_without_cupy(monkeypatch):
+    monkeypatch.setattr("simcuda.runtime.importlib.util.find_spec", lambda name: None)
+    runtime = SimCudaRuntime(backend="auto")
+    assert runtime.backend is ExecutionBackend.SIMULATED_CUDA
+    with pytest.raises(RuntimeError, match="REAL_CUDA requested"):
+        SimCudaRuntime(backend="cuda")
+
+
+def test_offline_model_validation_does_not_open_network(tmp_path, monkeypatch):
+    import socket
+
+    model = tmp_path / "offline.gguf"
+    model.write_bytes(b"offline fixture")
+    manifest = LocalModelManifest(
+        "offline.gguf", hashlib.sha256(model.read_bytes()).hexdigest(), "gguf"
+    )
+
+    def blocked_connect(*args, **kwargs):
+        raise AssertionError("unexpected network connection attempt")
+
+    monkeypatch.setattr(socket.socket, "connect", blocked_connect)
+    plan = plan_llm_runtime(manifest, ExecutionBackend.CPU_FALLBACK, tmp_path)
+    assert plan.network_allowed is False
