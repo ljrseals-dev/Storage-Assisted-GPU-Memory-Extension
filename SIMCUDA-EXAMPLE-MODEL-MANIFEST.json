@@ -1,0 +1,6 @@
+{
+  "model_path": "models/example-model.gguf",
+  "sha256": "REPLACE_WITH_VERIFIED_64_HEX_SHA256",
+  "format": "gguf",
+  "tokenizer_path": "models/tokenizer"
+}
