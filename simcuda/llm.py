@@ -145,7 +145,7 @@ class LocalInferenceEngine(Protocol):
 
     name: str
 
-    def load_model(self, model_path: Path, manifest: LocalModelManifest) -> None: ...
+    def load_model(self, model_path: Path, manifest: LocalModelManifest, root: Path) -> None: ...
     def infer(self, prompt: str) -> str: ...
 
 
@@ -169,7 +169,7 @@ class LlamaCppEngine:
         self.max_tokens = int(max_tokens)
         self._model = None
 
-    def load_model(self, model_path: Path, manifest: LocalModelManifest) -> None:
+    def load_model(self, model_path: Path, manifest: LocalModelManifest, root: Path) -> None:
         if manifest.format.lower() != "gguf":
             raise ValueError("LlamaCppEngine supports GGUF models only")
         try:
@@ -194,7 +194,7 @@ def execute_local_inference(manifest, engine: LocalInferenceEngine, prompt: str,
     model_path = manifest.verify(root)
     if not isinstance(engine, LocalInferenceEngine):
         raise TypeError("engine must implement name, load_model, and infer")
-    engine.load_model(model_path, manifest)
+    engine.load_model(model_path, manifest, Path(root).resolve())
     output = engine.infer(prompt)
     if not isinstance(output, str):
         raise TypeError("inference engine must return text")
@@ -225,7 +225,6 @@ class TransformersSafetensorsEngine:
             from transformers import AutoModelForCausalLM, AutoTokenizer
         except ImportError as exc:
             raise RuntimeError("torch and transformers are required for safetensors inference") from exc
-        root = model_path.parent
         tokenizer_dir = _safe_artifact(root, tokenizer_path)
         # local_files_only and trust_remote_code=False prevent implicit downloads
         # and execution of model-supplied Python code.
