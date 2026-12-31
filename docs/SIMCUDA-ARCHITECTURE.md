@@ -63,6 +63,10 @@ NVMe identification is best-effort on Linux using the mounted device's sysfs pat
 
 Normal model validation and inference use only supplied local paths. No automatic downloads, telemetry, shell execution, model-supplied Python execution, or remote-code trust are implemented. The Transformers adapter explicitly disables remote code and remote file lookup. CI sets Hugging Face offline/telemetry environment variables, but those variables alone do not demonstrate network isolation. A physical air-gap test requires OS/container network isolation plus independent observation.
 
+## Minimal offline fixture
+
+Run `python examples/offline_fixture.py` to create a temporary local fixture file, compute its SHA-256, verify it, and print the simulated backend plan. The fixture is deliberately not a valid language model; this example demonstrates local validation and planning only, not inference. No model is downloaded.
+
 ## Reproducible checks
 
 ```bash
