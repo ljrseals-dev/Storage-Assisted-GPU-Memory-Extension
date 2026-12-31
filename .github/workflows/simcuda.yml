@@ -1,0 +1,30 @@
+name: SimCUDA offline runtime
+on:
+  push:
+    branches: ["simcuda/**"]
+    paths: ["simcuda/**", "tests/**", "pyproject.toml", ".github/workflows/simcuda.yml"]
+  pull_request:
+    paths: ["simcuda/**", "tests/**", "pyproject.toml", ".github/workflows/simcuda.yml"]
+  workflow_dispatch:
+
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package and tests
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test]"
+      - name: Run offline-only test suite
+        env:
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+          HF_HUB_DISABLE_TELEMETRY: "1"
+        run: pytest
