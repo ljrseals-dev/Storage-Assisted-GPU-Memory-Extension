@@ -203,7 +203,7 @@ def test_model_manifest_verifies_tokenizer_and_blocks_path_escape(tmp_path):
     model.write_bytes(b"gguf fixture")
     tokenizer_digest = hashlib.sha256()
     tokenizer_digest.update(b"tokenizer.json")
-    tokenizer_digest.update(b"\\0")
+    tokenizer_digest.update(bytes([0]))
     tokenizer_digest.update((tokenizer / "tokenizer.json").read_bytes())
     manifest = LocalModelManifest(
         "model.gguf", hashlib.sha256(model.read_bytes()).hexdigest(), "gguf",
