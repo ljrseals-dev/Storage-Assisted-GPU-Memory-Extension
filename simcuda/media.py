@@ -58,7 +58,7 @@ def decode_gif(
     try:
         opened = _open_source(source)
     except UnidentifiedImageError as exc:
-        raise ValueError("input is not a readable GIF image") from exc
+        raise ValueError("input is not a GIF or is not a readable GIF image") from exc
 
     with opened as image:
         if image.format != "GIF":
