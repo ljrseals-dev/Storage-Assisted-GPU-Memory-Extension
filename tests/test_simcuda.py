@@ -345,6 +345,7 @@ def test_legacy_spill_manifest_export_is_retained(tmp_path):
 
 
 def test_explicit_model_inventory_reports_verified_and_invalid_manifests(tmp_path):
+    import json
     from simcuda import inventory_local_models
 
     model = tmp_path / "known.gguf"
