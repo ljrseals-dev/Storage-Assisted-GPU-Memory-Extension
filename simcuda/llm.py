@@ -256,3 +256,30 @@ class TransformersSafetensorsEngine:
             generated = self._model.generate(**inputs, max_new_tokens=self.max_new_tokens)
         prompt_tokens = inputs["input_ids"].shape[-1]
         return self._tokenizer.decode(generated[0][prompt_tokens:], skip_special_tokens=True)
+
+
+@dataclass(frozen=True)
+class LocalModelInventoryEntry:
+    manifest_path: str
+    model_path: str | None
+    format: str | None
+    verified: bool
+    error: str | None = None
+
+
+def inventory_local_models(manifest_paths, root="."):
+    """Inspect only explicitly supplied local manifest paths; never scans or downloads."""
+    entries = []
+    for manifest_path in manifest_paths:
+        display_path = str(Path(manifest_path))
+        try:
+            manifest = LocalModelManifest.load(manifest_path)
+            model_path = manifest.verify(root)
+            entries.append(LocalModelInventoryEntry(
+                display_path, str(model_path), manifest.format, True, None
+            ))
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            entries.append(LocalModelInventoryEntry(
+                display_path, None, None, False, f"{type(exc).__name__}: {exc}"
+            ))
+    return tuple(entries)
