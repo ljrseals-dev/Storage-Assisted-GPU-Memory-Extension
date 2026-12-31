@@ -226,6 +226,7 @@ def test_local_inference_only_reports_success_after_engine_returns(tmp_path):
 
     class FakeEngine:
         name = "test-engine"
+        backend = ExecutionBackend.CPU_FALLBACK
 
         def __init__(self):
             self.loaded = False
@@ -241,6 +242,7 @@ def test_local_inference_only_reports_success_after_engine_returns(tmp_path):
 
     result = execute_local_inference(manifest, FakeEngine(), "hello", tmp_path)
     assert result.executed is True
+    assert result.backend is ExecutionBackend.CPU_FALLBACK
     assert result.output == "fixture response"
     assert result.engine == "test-engine"
 
